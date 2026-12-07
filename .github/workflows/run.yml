@@ -1,0 +1,29 @@
+name: Run Gov Sim Step
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  simulate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install gspread google-auth
+      - name: Advance Simulation 1 Day
+        env:
+          GOOGLE_CREDS: ${{ secrets.GOOGLE_CREDS }}
+        run: python step_sim.py
+      - name: Save Sim Progress
+        run: |
+          git config user.name "Sim Bot"
+          git config user.email "bot@github.com"
+          git add sim_state.json
+          git commit -m "Update sim state" || exit 0
+          git push
