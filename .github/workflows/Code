@@ -1,0 +1,332 @@
+import mesa
+import numpy as np
+
+
+class SubAgent:
+    def __init__(self, unique_id):
+        self.unique_id = unique_id
+        self.cash = np.random.normal(loc=50000, scale=10000)  # Starting wealth variance
+        self.sentiment = np.random.uniform(0.8, 1.2)           # Initial confidence factor
+        self.propensity_to_consume = np.random.uniform(0.6, 0.9)
+        self.is_employed = True
+
+
+    def step(self, policy_shock, tax_rate):
+        """Calculates micro-spending for this individual trader/consumer."""
+        tax_drag = 1.0 - (tax_rate * 0.1)
+        
+        # Sentiment shifts based on macro policy and shocks
+        self.sentiment += (policy_shock * 0.05)
+        self.sentiment = max(0.2, min(2.0, self.sentiment))  # Keep bounds realistic
+
+
+        if self.is_employed:
+            available_funds = (self.cash * 0.1) * tax_drag
+            spending = available_funds * self.propensity_to_consume * self.sentiment
+            return spending
+        return 0.0  # Unemployed agents do not spend
+
+
+
+
+class RegionAgent(mesa.Agent):
+    def __init__(self, unique_id, model, name, is_us_state, gdp, debt_ratio, tax_rate=0.25):
+        super().__init__(model)
+        self.name = name
+        self.is_us_state = is_us_state
+        self.gdp = gdp
+        self.debt_ratio = debt_ratio
+        self.tax_rate = tax_rate
+       
+        # Initialize realistic starting bond yields (base 4.0% adjusted by debt risk)
+        self.bond_yield = 4.0 + (self.debt_ratio * 2.0)
+       
+        # Initialize exactly 200 sub-agents inside this region
+        self.sub_agents = [SubAgent(i) for i in range(200)]
+
+    # >>> PLACE THE STEP METHOD HERE <<<
+    def step(self, player_policy_shock, global_spillover, import_purchase_amount=0.0):
+        """Calculates weekly economic reactions, sub-agents, trade purchases, and yield shifts."""
+        debt_penalty = max(0.2, 1.0 - (self.debt_ratio * 0.2))
+       
+        # 1. Collect spending from all 200 sub-agents
+        total_spending = sum(agent.step(player_policy_shock, self.tax_rate) for agent in self.sub_agents)
+        micro_gdp_effect = (total_spending - 700000) / 200000.0  # Scaled down to prevent runaway inflation
+
+        if self.is_us_state:
+            tax_adjustment = self.gdp * 0.0005
+            # Directly ADD the policy shock (positive boosts GDP, negative shrinks it)
+            gdp_change = (tax_adjustment + micro_gdp_effect + player_policy_shock + global_spillover) * debt_penalty
+        else:
+            import_boost = import_purchase_amount * 0.02
+            # Directly ADD policy shock here too
+            gdp_change = (micro_gdp_effect + import_boost + player_policy_shock + (global_spillover * 1.5)) * debt_penalty
+           
+            # 2. Yield Reaction: Buying bonds compresses yields; high debt or negative shocks push yields up
+            yield_adjustment = - (import_purchase_amount * 0.001) - (player_policy_shock * 0.1) + (self.debt_ratio * 0.05)
+            self.bond_yield = max(1.0, min(20.0, self.bond_yield + yield_adjustment))
+
+        # Allow GDP to both rise and fall realistically based on total gdp_change
+        self.gdp = max(10.0, self.gdp + gdp_change)
+
+
+
+
+class GlobalEconomyModel(mesa.Model):
+    def __init__(self):
+        super().__init__()
+        self.current_year = 2001
+        self.current_week = 1
+
+
+        # Complete dataset covering all 50 U.S. states and 8 foreign countries
+        regions_data = [
+            # U.S. States (50)
+            {"name": "Alabama", "US": True, "GDP": 150.0, "debt": 0.30, "tax": 0.22},
+            {"name": "Alaska", "US": True, "GDP": 50.0, "debt": 0.20, "tax": 0.18},
+            {"name": "Arizona", "US": True, "GDP": 170.0, "debt": 0.28, "tax": 0.20},
+            {"name": "Arkansas", "US": True, "GDP": 80.0, "debt": 0.25, "tax": 0.21},
+            {"name": "California", "US": True, "GDP": 2000.0, "debt": 0.35, "tax": 0.28},
+            {"name": "Colorado", "US": True, "GDP": 180.0, "debt": 0.24, "tax": 0.22},
+            {"name": "Connecticut", "US": True, "GDP": 190.0, "debt": 0.40, "tax": 0.29},
+            {"name": "Delaware", "US": True, "GDP": 50.0, "debt": 0.30, "tax": 0.23},
+            {"name": "Florida", "US": True, "GDP": 800.0, "debt": 0.27, "tax": 0.20},
+            {"name": "Georgia", "US": True, "GDP": 350.0, "debt": 0.26, "tax": 0.22},
+            {"name": "Hawaii", "US": True, "GDP": 60.0, "debt": 0.35, "tax": 0.25},
+            {"name": "Idaho", "US": True, "GDP": 45.0, "debt": 0.22, "tax": 0.20},
+            {"name": "Illinois", "US": True, "GDP": 550.0, "debt": 0.45, "tax": 0.27},
+            {"name": "Indiana", "US": True, "GDP": 230.0, "debt": 0.25, "tax": 0.23},
+            {"name": "Iowa", "US": True, "GDP": 100.0, "debt": 0.21, "tax": 0.22},
+            {"name": "Kansas", "US": True, "GDP": 100.0, "debt": 0.23, "tax": 0.22},
+            {"name": "Kentucky", "US": True, "GDP": 130.0, "debt": 0.28, "tax": 0.23},
+            {"name": "Louisiana", "US": True, "GDP": 170.0, "debt": 0.30, "tax": 0.22},
+            {"name": "Maine", "US": True, "GDP": 50.0, "debt": 0.26, "tax": 0.24},
+            {"name": "Maryland", "US": True, "GDP": 230.0, "debt": 0.32, "tax": 0.26},
+            {"name": "Massachusetts", "US": True, "GDP": 320.0, "debt": 0.38, "tax": 0.27},
+            {"name": "Michigan", "US": True, "GDP": 380.0, "debt": 0.31, "tax": 0.25},
+            {"name": "Minnesota", "US": True, "GDP": 230.0, "debt": 0.25, "tax": 0.26},
+            {"name": "Mississippi", "US": True, "GDP": 80.0, "debt": 0.32, "tax": 0.20},
+            {"name": "Missouri", "US": True, "GDP": 210.0, "debt": 0.26, "tax": 0.23},
+            {"name": "Montana", "US": True, "GDP": 30.0, "debt": 0.20, "tax": 0.20},
+            {"name": "Nebraska", "US": True, "GDP": 70.0, "debt": 0.19, "tax": 0.22},
+            {"name": "Nevada", "US": True, "GDP": 90.0, "debt": 0.28, "tax": 0.18},
+            {"name": "New Hampshire", "US": True, "GDP": 60.0, "debt": 0.22, "tax": 0.19},
+            {"name": "New Jersey", "US": True, "GDP": 430.0, "debt": 0.42, "tax": 0.28},
+            {"name": "New Mexico", "US": True, "GDP": 60.0, "debt": 0.27, "tax": 0.21},
+            {"name": "New York", "US": True, "GDP": 900.0, "debt": 0.45, "tax": 0.31},
+            {"name": "North Carolina", "US": True, "GDP": 330.0, "debt": 0.25, "tax": 0.24},
+            {"name": "North Dakota", "US": True, "GDP": 25.0, "debt": 0.18, "tax": 0.20},
+            {"name": "Ohio", "US": True, "GDP": 440.0, "debt": 0.29, "tax": 0.25},
+            {"name": "Oklahoma", "US": True, "GDP": 100.0, "debt": 0.24, "tax": 0.21},
+            {"name": "Oregon", "US": True, "GDP": 140.0, "debt": 0.26, "tax": 0.23},
+            {"name": "Pennsylvania", "US": True, "GDP": 510.0, "debt": 0.33, "tax": 0.25},
+            {"name": "Rhode Island", "US": True, "GDP": 45.0, "debt": 0.35, "tax": 0.26},
+            {"name": "South Carolina", "US": True, "GDP": 150.0, "debt": 0.28, "tax": 0.22},
+            {"name": "South Dakota", "US": True, "GDP": 30.0, "debt": 0.19, "tax": 0.19},
+            {"name": "Tennessee", "US": True, "GDP": 210.0, "debt": 0.24, "tax": 0.20},
+            {"name": "Texas", "US": True, "GDP": 950.0, "debt": 0.25, "tax": 0.21},
+            {"name": "Utah", "US": True, "GDP": 80.0, "debt": 0.23, "tax": 0.22},
+            {"name": "Vermont", "US": True, "GDP": 25.0, "debt": 0.25, "tax": 0.24},
+            {"name": "Virginia", "US": True, "GDP": 330.0, "debt": 0.28, "tax": 0.24},
+            {"name": "Washington", "US": True, "GDP": 280.0, "debt": 0.30, "tax": 0.23},
+            {"name": "West Virginia", "US": True, "GDP": 50.0, "debt": 0.31, "tax": 0.22},
+            {"name": "Wisconsin", "US": True, "GDP": 220.0, "debt": 0.27, "tax": 0.25},
+            {"name": "Wyoming", "US": True, "GDP": 25.0, "debt": 0.17, "tax": 0.18},
+
+
+            # Foreign Countries (8)
+            {"name": "Japan", "US": False, "GDP": 4100.0, "debt": 1.20, "tax": 0.25},
+            {"name": "Imperial Federation", "US": False, "GDP": 1600.0, "debt": 0.50, "tax": 0.28},
+            {"name": "United Kingdom", "US": False, "GDP": 1500.0, "debt": 0.45, "tax": 0.27},
+            {"name": "Switzerland", "US": False, "GDP": 300.0, "debt": 0.30, "tax": 0.22},
+            {"name": "Germany", "US": False, "GDP": 2100.0, "debt": 0.60, "tax": 0.30},
+            {"name": "Brazil", "US": False, "GDP": 600.0, "debt": 0.55, "tax": 0.26},
+            {"name": "Russia", "US": False, "GDP": 400.0, "debt": 0.40, "tax": 0.24},
+            {"name": "China", "US": False, "GDP": 1300.0, "debt": 0.35, "tax": 0.22}
+        ]
+
+
+        self.agents_list = [
+            RegionAgent(
+                i,
+                self,
+                data["name"],
+                data["US"],
+                data["GDP"],
+                data["debt"],
+                data["tax"]
+            )
+            for i, data in enumerate(regions_data)
+        ]
+
+
+    def run_game_turn(self, target_name, policy_shock, import_amount=0.0):
+        print(f"\n==========================================")
+        print(f" YEAR {self.current_year} | WEEK {self.current_week}/52 | TARGET: {target_name} | IMPORT BUY: ${import_amount}B")
+        print(f"==========================================")
+
+        global_spillover = policy_shock * 0.005
+
+        for agent in self.agents_list:
+            if agent.name.lower() == target_name.lower():
+                # Pass the import purchase amount specifically to the targeted region
+                agent.step(policy_shock, global_spillover, import_purchase_amount=import_amount)
+                region_type = "US State" if agent.is_us_state else "Foreign"
+                
+                print(f" -> [TARGETED] {agent.name:<18} | GDP: ${agent.gdp:,.1f}B")
+                if not agent.is_us_state:
+                    print(f"               [BONDS] Yield: {agent.bond_yield:.2f}% (Responded to purchase)")
+            else:
+                agent.step(0.0, global_spillover, import_purchase_amount=0.0)
+                
+        self.current_week += 1
+        if self.current_week > 52:
+            self.current_week = 1
+            self.current_year += 1
+            print(f"\n*** HAPPY NEW YEAR {self.current_year}! ***\n")
+
+
+def parse_policy_action(action_description):
+    """Translates 25 different policy keywords into specific shocks and bond purchases."""
+    text = action_description.lower()
+    shock = 0.0
+    bond_buy = 0.0
+    
+    # 1. Tariffs & Trade Restrictions
+    if "tariff" in text or "trade war" in text:
+        shock = -2.2
+        bond_buy = 0.0
+    elif "sanction" in text:
+        shock = -2.8
+        bond_buy = 0.0
+    elif "import ban" in text:
+        shock = -3.0
+        bond_buy = 0.0
+    elif "export controls" in text:
+        shock = -1.2
+        bond_buy = 0.0
+    elif "trade agreement" in text:
+        shock = 1.8
+        bond_buy = 25.0
+
+    # 2. Fiscal Stimulus & Spending
+    elif "stimulus" in text or "bailout" in text:
+        shock = 3.0
+        bond_buy = 50.0
+    elif "infrastructure" in text or "public works" in text:
+        shock = 2.4
+        bond_buy = 0.0
+    elif "subsidies" in text:
+        shock = 1.6
+        bond_buy = 0.0
+    elif "universal basic income" in text or "ubi" in text:
+        shock = 2.8
+        bond_buy = 0.0
+    elif "relief check" in text:
+        shock = 2.0
+        bond_buy = 0.0
+
+    # 3. Taxes & Austerity
+    elif "tax cut" in text or "tax relief" in text:
+        shock = 1.8
+        bond_buy = 0.0
+    elif "tax hike" in text or "tax increase" in text:
+        shock = -1.8
+        bond_buy = 0.0
+    elif "austerity" in text or "budget cuts" in text:
+        shock = -2.0
+        bond_buy = 0.0
+    elif "debt default" in text:
+        shock = -4.5
+        bond_buy = 0.0
+    elif "spending freeze" in text:
+        shock = -1.0
+        bond_buy = 0.0
+
+    # 4. Monetary Policy & Bond Interventions
+    elif "buy bonds" in text or "quantitative easing" in text:
+        shock = 0.8
+        bond_buy = 100.0
+    elif "interest rate hike" in text or "tightening" in text:
+        shock = -1.6
+        bond_buy = 0.0
+    elif "rate cut" in text or "easing" in text:
+        shock = 1.5
+        bond_buy = 25.0
+    elif "liquidity injection" in text:
+        shock = 1.2
+        bond_buy = 60.0
+    elif "debt selloff" in text:
+        shock = -2.5
+        bond_buy = -50.0  # Selling bonds
+
+    # 5. Technology, Industry & Supply Shocks
+    elif "tech boom" in text or "ai breakthrough" in text:
+        shock = 3.2
+        bond_buy = 0.0
+    elif "supply chain crunch" in text or "shortage" in text:
+        shock = -2.0
+        bond_buy = 0.0
+    elif "energy crisis" in text or "oil shock" in text:
+        shock = -2.6
+        bond_buy = 0.0
+    elif "deregulation" in text:
+        shock = 1.7
+        bond_buy = 0.0
+    elif "labor strike" in text:
+        shock = -1.4
+        bond_buy = 0.0
+    
+    return shock, bond_buy
+
+
+
+if __name__ == "__main__":
+    sim = GlobalEconomyModel()
+    print("=== HYBRID MACRO SIMULATION STARTED ===")
+    print("You can use Natural Language OR Manual Numbers:")
+    print("  Natural: Japan: pass a massive stimulus package")
+    print("  Manual:  California 2.5 0.0  (Region Shock BondBuy)")
+    print("  Type 'exit' to quit\n")
+
+    while True:
+        user_input = input("Enter command: ").strip()
+
+        if user_input.lower() == "exit":
+            print("=== MACRO SIMULATION ENDED ===")
+            break
+
+        try:
+            # Check if it's a natural language command (uses a colon)
+            if ":" in user_input:
+                target_name, action_desc = user_input.split(":", 1)
+                target_name = target_name.strip()
+                
+                # Pass through your 25-keyword parser
+                calculated_shock, calculated_bonds = parse_policy_action(action_desc)
+                
+                sim.run_game_turn(
+                    target_name=target_name, 
+                    policy_shock=calculated_shock, 
+                    import_amount=calculated_bonds
+                )
+            
+            # Otherwise, treat it as a manual numeric command (e.g., Japan -1.5 50.0)
+            else:
+                parts = user_input.split()
+                if len(parts) < 2:
+                    print("Format error. Use [Name]: [Text] OR [Name] [Shock] [Optional Bonds]")
+                    continue
+                   
+                target_name = parts[0]
+                shock_value = float(parts[1])
+                import_value = float(parts[2]) if len(parts) > 2 else 0.0
+               
+                sim.run_game_turn(
+                    target_name=target_name, 
+                    policy_shock=shock_value, 
+                    import_amount=import_value
+                )
+                
+        except Exception as e:
+            print(f"Error processing input: {e}. Check your format and try again.")
